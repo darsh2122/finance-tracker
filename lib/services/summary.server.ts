@@ -2,7 +2,7 @@ import 'server-only'
 import { getPushAdminClient, sendPushToUser } from '@/lib/services/push.server'
 
 type Kind = 'weekly' | 'monthly'
-type Tx = { id:string; direction:string; amount:number|string; currency:string|null; category_id:string|null; occurred_at:string }
+type Tx = { id:string; direction:string; amount:number|string; currency:string|null; category_id:string|null; occurred_at:string; shared_group_id:string|null }
 type Cat = { id:string; name:string; parent_id:string|null; expense_subtype:string|null }
 const defaults = {
   weekly_enabled:true, monthly_enabled:true, include_income:true, include_expenses:true,
@@ -57,14 +57,18 @@ export async function sendFinancialSummary(kind:Kind) {
       const {data:pref,error:prefError}=await db.from('push_summary_preferences').select('*').eq('user_id',userId).single()
       if(prefError) throw prefError
       if((kind==='weekly'&&!pref.weekly_enabled)||(kind==='monthly'&&!pref.monthly_enabled)){result.skipped++;continue}
-      const query=(start:string,end:string)=>db.from('transactions').select('id,direction,amount,currency,category_id,occurred_at').eq('user_id',userId).gte('occurred_at',start).lt('occurred_at',end)
+      const query=(start:string,end:string)=>db.from('transactions').select('id,direction,amount,currency,category_id,occurred_at,shared_group_id').eq('user_id',userId).gte('occurred_at',start).lt('occurred_at',end)
       const [cur,prev]=await Promise.all([query(p.start,p.end),query(p.prevStart,p.prevEnd)])
       if(cur.error) throw cur.error; if(prev.error) throw prev.error
       const rows=(cur.data||[]) as Tx[], prevRows=(prev.data||[]) as Tx[]
       const ids=[...new Set([...rows,...prevRows].map(x=>x.category_id).filter(Boolean))]
-      const catResult=ids.length?await db.from('categories').select('id,name,parent_id,expense_subtype').in('id',ids):{data:[],error:null}
-      if(catResult.error) throw catResult.error
-      const cats=(catResult.data||[]) as Cat[], lines=[p.label]
+      const leafResult=ids.length?await db.from('categories').select('id,name,parent_id,expense_subtype').in('id',ids):{data:[],error:null}
+      if(leafResult.error) throw leafResult.error
+      const leafRows=(leafResult.data||[]) as Cat[]
+      const parentIds=[...new Set(leafRows.map(x=>x.parent_id).filter(Boolean))]
+      const parentResult=parentIds.length?await db.from('categories').select('id,name,parent_id,expense_subtype').in('id',parentIds):{data:[],error:null}
+      if(parentResult.error) throw parentResult.error
+      const cats=[...leafRows,...(parentResult.data||[])] as Cat[], lines=[p.label]
       const income=totals(rows,'income'), expense=totals(rows,'expense')
       const prevIncome=totals(prevRows,'income'), prevExpense=totals(prevRows,'expense')
       if(pref.include_income) lines.push('Income: '+format(income))
@@ -77,7 +81,7 @@ export async function sendFinancialSummary(kind:Kind) {
       if(pref.include_subcategories) lines.push('Subcategories: '+breakdown(rows,cats,'subcategory'))
       if(pref.include_shared) {
         const map=new Map(cats.map(c=>[c.id,c]))
-        const shared=rows.filter(x=>{if(x.direction!=='expense'||!x.category_id)return false;const leaf=map.get(x.category_id);const parent=leaf?.parent_id?map.get(leaf.parent_id):undefined;return leaf?.expense_subtype==='shared'||parent?.expense_subtype==='shared'})
+        const shared=rows.filter(x=>{if(x.direction!=='expense')return false;if(x.shared_group_id)return true;if(!x.category_id)return false;const leaf=map.get(x.category_id);const parent=leaf?.parent_id?map.get(leaf.parent_id):undefined;return leaf?.expense_subtype==='shared'||parent?.expense_subtype==='shared'})
         lines.push('Shared: '+format(totals(shared,'expense')))
       }
       if(pref.include_transfers) lines.push('Transfers: '+format(totals(rows,'transfer')))
