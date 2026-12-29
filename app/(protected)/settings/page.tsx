@@ -7,6 +7,7 @@ import { useUserBaseCurrency } from '@/lib/hooks/useCurrencies'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 import PushNotificationSettings from '@/components/settings/PushNotificationSettings'
+import PushSummarySettings from '@/components/settings/PushSummarySettings'
 
 const supabase = createClient()
 
@@ -295,6 +296,7 @@ export default function SettingsPage() {
             <span className="settings-section-label">Push Notifications</span>
             <div className="settings-card">
               <PushNotificationSettings />
+              <PushSummarySettings />
             </div>
           </div>
 
