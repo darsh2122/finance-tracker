@@ -48,7 +48,10 @@ export async function sendFinancialSummary(kind:Kind) {
   const db=getPushAdminClient() as any, p=period(kind)
   const {data:subs,error:subErr}=await db.from('push_subscriptions').select('user_id')
   if(subErr) throw subErr
-  const users=[...new Set((subs||[]).map((x:{user_id:string})=>x.user_id))]
+  const users: string[] = []
+  for (const row of (subs ?? []) as Array<{ user_id: string }>) {
+    if (typeof row.user_id === 'string' && !users.includes(row.user_id)) users.push(row.user_id)
+  }
   const result={kind,recipients:users.length,sent:0,skipped:0,failed:0}
   for(const userId of users) {
     try {
