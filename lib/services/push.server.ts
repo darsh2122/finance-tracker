@@ -38,10 +38,10 @@ export async function sendPushToUser(userId: string, payload: PushPayload) {
     const { data: subscriptions, error: queryError } = await getSupabaseAdmin()
         .from('push_subscriptions').select('id, endpoint, p256dh, auth').eq('user_id', userId)
     if (queryError) throw new Error(`Unable to read push subscriptions: ${queryError.message}`)
-    const rows = (subscriptions ?? []) as unknown as StoredPushSubscription[]
+    const rows: StoredPushSubscription[] = Array.from((subscriptions ?? []) as unknown as StoredPushSubscription[])
     if (!rows.length) return { sent: 0, failed: 0, errors: ['No push subscription is registered for this user/device.'] }
 
-    const results = await Promise.allSettled(rows.map(async (subscription) => {
+    const results = await Promise.allSettled(rows.map(async (subscription: StoredPushSubscription) => {
         try {
             await webpush.sendNotification({
                 endpoint: subscription.endpoint,
