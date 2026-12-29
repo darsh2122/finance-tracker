@@ -34,6 +34,13 @@ function ensureVapidDetails() {
     vapidConfigured = true
 }
 
+type StoredPushSubscription = {
+    id: string
+    endpoint: string
+    p256dh: string
+    auth: string
+}
+
 export type PushPayload = {
     title: string
     body: string
@@ -53,11 +60,15 @@ export async function sendPushToUser(userId: string, payload: PushPayload) {
     if (queryError) {
         throw new Error(`Unable to read push subscriptions: ${queryError.message}`)
     }
-    if (!subscriptions?.length) {
+    // The project has no generated Supabase Database types, so this table query
+    // is inferred as never[]. Narrow the selected columns to the row shape used here.
+    const subscriptionRows = (subscriptions ?? []) as unknown as StoredPushSubscription[]
+
+    if (!subscriptionRows.length) {
         return { sent: 0, failed: 0, errors: ['No push subscription is registered for this user/device.'] }
     }
 
-    const results = await Promise.allSettled(subscriptions.map(async (subscription) => {
+    const results = await Promise.allSettled(subscriptionRows.map(async (subscription) => {
         try {
             await webpush.sendNotification(
                 {
