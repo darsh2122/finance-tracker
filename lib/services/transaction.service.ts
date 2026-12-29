@@ -28,7 +28,7 @@ export async function createIncome(params: {
   })
   if (error) throw error
 
-  notifyUser(user.id, "💰 Income logged", "Income added to your account", "/transactions")
+  await notifyUser(user.id, "💰 Income logged", "Income added to your account", "/transactions")
 }
 
 export async function createExpense(params: {
@@ -56,7 +56,7 @@ export async function createExpense(params: {
   })
   if (error) throw error
 
-  notifyUser(user.id, "📤 Expense logged", "Expense recorded from your account", "/transactions")
+  await notifyUser(user.id, "📤 Expense logged", "Expense recorded from your account", "/transactions")
 }
 
 export async function createTransfer(params: {
@@ -81,7 +81,7 @@ export async function createTransfer(params: {
   })
   if (error) throw error
 
-  notifyUser(user.id, "🔄 Transfer logged", "Money moved between accounts", "/transactions")
+  await notifyUser(user.id, "🔄 Transfer logged", "Money moved between accounts", "/transactions")
 }
 
 export async function createLoan(params: {
@@ -114,7 +114,7 @@ export async function createLoan(params: {
   })
   if (error) throw error
 
-  notifyUser(user.id, "🤝 Loan logged", "Loan transaction recorded", "/loans")
+  await notifyUser(user.id, "🤝 Loan logged", "Loan transaction recorded", "/loans")
 }
 
 export async function createSharedExpense(params: {
@@ -141,7 +141,7 @@ export async function createSharedExpense(params: {
   })
   if (error) throw error
 
-  notifyUser(user.id, "👥 Shared expense logged", "Shared expense recorded", "/transactions")
+  await notifyUser(user.id, "👥 Shared expense logged", "Shared expense recorded", "/transactions")
 }
 
 async function notifyUser(userId: string, title: string, body: string, url: string) {
@@ -150,6 +150,7 @@ async function notifyUser(userId: string, title: string, body: string, url: stri
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ userId, title, message: body, url }),
+      signal: AbortSignal.timeout(5000),
     })
   } catch {
     // Notifications are best-effort — never block the main action

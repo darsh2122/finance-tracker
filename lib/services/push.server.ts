@@ -1,29 +1,44 @@
-// lib/services/push.server.ts
+import 'server-only'
 import webpush from 'web-push'
 import { createClient } from '@supabase/supabase-js'
 
-let _supabaseAdmin: any = null
-let _isVapidSet = false
+let supabaseAdmin: ReturnType<typeof createClient> | null = null
+let vapidConfigured = false
 
 function getSupabaseAdmin() {
-    if (!_supabaseAdmin) {
-        _supabaseAdmin = createClient(
-            process.env.NEXT_PUBLIC_SUPABASE_URL!,
-            process.env.SUPABASE_SERVICE_ROLE_KEY!
-        )
+    if (supabaseAdmin) return supabaseAdmin
+
+    const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    if (!url || !serviceRoleKey) {
+        throw new Error('Push notifications are not configured: missing Supabase server credentials.')
     }
-    return _supabaseAdmin
+
+    supabaseAdmin = createClient(url, serviceRoleKey, {
+        auth: { autoRefreshToken: false, persistSession: false },
+    })
+    return supabaseAdmin
 }
 
 function ensureVapidDetails() {
-    if (!_isVapidSet) {
-        webpush.setVapidDetails(
-            process.env.VAPID_SUBJECT!,
-            process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
-            process.env.VAPID_PRIVATE_KEY!
-        )
-        _isVapidSet = true
+    if (vapidConfigured) return
+
+    const subject = process.env.VAPID_SUBJECT
+    const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
+    const privateKey = process.env.VAPID_PRIVATE_KEY
+    if (!subject || !publicKey || !privateKey) {
+        throw new Error('Push notifications are not configured: set VAPID_SUBJECT, NEXT_PUBLIC_VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY in Vercel.')
     }
+
+    webpush.setVapidDetails(subject, publicKey, privateKey)
+    vapidConfigured = true
+}
+
+type StoredPushSubscription = {
+    id: string
+    endpoint: string
+    p256dh: string
+    auth: string
 }
 
 export type PushPayload = {
@@ -34,89 +49,62 @@ export type PushPayload = {
     icon?: string
 }
 
-/**
- * Send a push notification to a single user.
- * Automatically cleans up expired/invalid subscriptions.
- */
 export async function sendPushToUser(userId: string, payload: PushPayload) {
     ensureVapidDetails()
-    const { data: subs, error } = await getSupabaseAdmin()
+
+    const { data: subscriptions, error: queryError } = await getSupabaseAdmin()
         .from('push_subscriptions')
         .select('id, endpoint, p256dh, auth')
         .eq('user_id', userId)
 
-    if (error || !subs?.length) return { sent: 0, errors: [] }
-
-    const results = await Promise.allSettled(
-        (subs as any[]).map(async (sub: any) => {
-            try {
-                await webpush.sendNotification(
-                    {
-                        endpoint: sub.endpoint,
-                        keys: { p256dh: sub.p256dh, auth: sub.auth },
-                    },
-                    JSON.stringify({
-                        title: payload.title,
-                        body: payload.body,
-                        url: payload.url ?? '/dashboard',
-                        tag: payload.tag ?? 'wallet',
-                        icon: payload.icon ?? '/icons/icon-192x192.png',
-                    }),
-                    { TTL: 86400 } // Deliver within 24h or drop
-                )
-            } catch (e: any) {
-                // 410 Gone = subscription expired. Clean it up.
-                if (e.statusCode === 410 || e.statusCode === 404) {
-                    await getSupabaseAdmin()
-                        .from('push_subscriptions')
-                        .delete()
-                        .eq('id', sub.id)
-                }
-                throw e
-            }
-        })
-    )
-
-    const sent = results.filter((r: any) => r.status === 'fulfilled').length
-    const errors = results
-        .filter((r: any) => r.status === 'rejected')
-        .map((r: any) => (r as PromiseRejectedResult).reason?.message)
-
-    return { sent, errors }
-}
-
-/**
- * Broadcast to ALL users (e.g. for announcements).
- * Batched in groups of 50 to avoid rate limits.
- */
-export async function broadcastPush(payload: PushPayload) {
-    ensureVapidDetails()
-    const { data: subs } = await getSupabaseAdmin()
-        .from('push_subscriptions')
-        .select('id, endpoint, p256dh, auth')
-
-    if (!subs?.length) return { sent: 0 }
-
-    const BATCH = 50
-    let sent = 0
-    for (let i = 0; i < subs.length; i += BATCH) {
-        const batch = subs.slice(i, i + BATCH)
-        const results = await Promise.allSettled(
-            batch.map(async (sub: any) => {
-                try {
-                    await webpush.sendNotification(
-                        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-                        JSON.stringify(payload),
-                        { TTL: 86400 }
-                    )
-                    sent++
-                } catch (e: any) {
-                    if (e.statusCode === 410 || e.statusCode === 404) {
-                        await getSupabaseAdmin().from('push_subscriptions').delete().eq('id', sub.id)
-                    }
-                }
-            })
-        )
+    if (queryError) {
+        throw new Error(`Unable to read push subscriptions: ${queryError.message}`)
     }
-    return { sent }
+    // The project has no generated Supabase Database types, so this table query
+    // is inferred as never[]. Narrow the selected columns to the row shape used here.
+    const subscriptionRows = (subscriptions ?? []) as unknown as StoredPushSubscription[]
+
+    if (!subscriptionRows.length) {
+        return { sent: 0, failed: 0, errors: ['No push subscription is registered for this user/device.'] }
+    }
+
+    const results = await Promise.allSettled(subscriptionRows.map(async (subscription) => {
+        try {
+            await webpush.sendNotification(
+                {
+                    endpoint: subscription.endpoint,
+                    keys: { p256dh: subscription.p256dh, auth: subscription.auth },
+                },
+                JSON.stringify({
+                    title: payload.title,
+                    body: payload.body,
+                    url: payload.url ?? '/dashboard',
+                    tag: payload.tag ?? 'wallet',
+                    icon: payload.icon ?? '/pokYnDnWDsRyLUz.png',
+                    badge: '/pokYnDnWDsRyLUz.png',
+                }),
+                { TTL: 60, urgency: 'high' }
+            )
+        } catch (cause) {
+            const statusCode = (cause as { statusCode?: number }).statusCode
+            if (statusCode === 404 || statusCode === 410) {
+                const { error: deleteError } = await getSupabaseAdmin()
+                    .from('push_subscriptions')
+                    .delete()
+                    .eq('id', subscription.id)
+                if (deleteError) {
+                    throw new Error(`Push endpoint expired and cleanup failed: ${deleteError.message}`)
+                }
+            }
+            throw cause
+        }
+    }))
+
+    const errors = results.flatMap((result) =>
+        result.status === 'rejected'
+            ? [result.reason instanceof Error ? result.reason.message : String(result.reason)]
+            : []
+    )
+    const sent = results.length - errors.length
+    return { sent, failed: errors.length, errors }
 }

@@ -1,66 +1,43 @@
-// public/sw.js
+// Service worker for My Wallet web push notifications.
 self.addEventListener('push', (event) => {
-    if (!event.data) return
-
+    // Safari requires every received push to produce a user-visible notification.
     let data = {}
     try {
-        data = event.data.json()
+        data = event.data ? event.data.json() : {}
     } catch {
-        data = { title: 'My Wallet', body: event.data.text() }
+        data = { title: 'My Wallet', body: event.data ? event.data.text() : '' }
     }
 
-    const {
-        title = 'My Wallet',
-        body = '',
-        icon = 'pokYnDnWDsRyLUz.png',
-        badge = 'pokYnDnWDsRyLUz.png',
-        url = '/dashboard',
-        tag = 'default',
-        data: extraData = {},
-    } = data
+    const title = data.title || 'My Wallet'
+    const options = {
+        body: data.body || '',
+        icon: data.icon || '/pokYnDnWDsRyLUz.png',
+        badge: data.badge || '/pokYnDnWDsRyLUz.png',
+        tag: data.tag || 'wallet',
+        data: { url: data.url || '/dashboard', ...(data.data || {}) },
+    }
 
-    event.waitUntil(
-        self.registration.showNotification(title, {
-            body,
-            icon,
-            badge,
-            tag,            // replaces previous notif with same tag
-            renotify: true, // vibrate even when replacing same tag
-            data: { url, ...extraData },
-            actions: [
-                { action: 'open', title: 'Open App' },
-                { action: 'dismiss', title: 'Dismiss' },
-            ],
-        })
-    )
+    event.waitUntil(self.registration.showNotification(title, options))
 })
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close()
-
     if (event.action === 'dismiss') return
 
-    const url = event.notification.data?.url || '/dashboard'
-
+    const targetUrl = new URL(event.notification.data?.url || '/dashboard', self.location.origin).href
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-            // If app is already open, focus it and navigate
             for (const client of clientList) {
-                if (client.url.includes(self.location.origin) && 'focus' in client) {
-                    client.focus()
-                    client.navigate(url)
-                    return
+                if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+                    if ('navigate' in client) void client.navigate(targetUrl)
+                    return client.focus()
                 }
             }
-            // Otherwise open a new window
-            if (clients.openWindow) {
-                return clients.openWindow(url)
-            }
+            return clients.openWindow ? clients.openWindow(targetUrl) : undefined
         })
     )
 })
 
-// Keep service worker alive (prevents Chrome from killing it mid-send)
 self.addEventListener('activate', (event) => {
     event.waitUntil(clients.claim())
 })
